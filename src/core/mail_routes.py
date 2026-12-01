@@ -36,7 +36,7 @@ trip_query = Q(
     )
 
 vacation_query = Q(
-    Q(sender='orp@cate.ru') &
+    (Q(sender='orp@cate.ru') | Q(sender='oaho@cate.ru')) &
     Q(subject__contains='Отсутствие ')
 )
 
