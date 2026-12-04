@@ -37,7 +37,7 @@ trip_query = Q(
 
 vacation_query = Q(
     (Q(sender='orp@cate.ru') | Q(sender='oaho@cate.ru')) &
-    Q(subject__contains='Отсутствие ')
+    (Q(subject__contains='Отсутствие ') | Q(subject__contains='отсутствие '))
 )
 
 def get_routes(outlook_connector: OutlookConnector, settings: Config) -> List[MailRoute]:
