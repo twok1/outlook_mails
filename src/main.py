@@ -5,7 +5,10 @@ from .application import Application
 
 def create():
     app = Application()
-    app.run()
+    try:
+        app.run()
+    except:
+        time.sleep(60)
     del(app)
 
 def main():
@@ -13,4 +16,4 @@ def main():
     schedule.every().hour.at('00:00').do(create)
     while True:
         schedule.run_pending()
-        time.sleep(1)
+        time.sleep(60)

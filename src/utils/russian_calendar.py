@@ -1,12 +1,10 @@
-import configparser
 import json
-from pathlib import Path
 from typing import List
 from datetime import datetime, timedelta
 import requests
 
-from .models.dataclasses import CommandTrip
-
+from src.utils import Config
+from src.models import CommandTrip
 
 class RussianCalendar:
     CALENDAR_URLS = (
@@ -15,45 +13,27 @@ class RussianCalendar:
         'https://raw.githubusercontent.com/iposho/holidays-calendar-ru/refs/heads/main/src/data/workingHolidays.json',
     )
     
-    SCRIPT_PATH = Path(__file__).parent.parent / 'config_mails.ini'
-    
-    CONFIG_BLOCK = 'mails'
-
-    config = configparser.ConfigParser()
-    config.read('./config_mails.ini', encoding='utf-8')
-    
-    WORKING_PERIOD =  (
-        int(config.get(CONFIG_BLOCK, 'END_LOCK')), 
-        int(config.get(CONFIG_BLOCK, 'START_LOCK'))
-    )
-    
-    START_NOTIFICATION = list(
-        [int(i) for i in config.get(CONFIG_BLOCK, 'START_NOTIFICATION').split(', ')]
-    )
-    END_NOTIFICATION = list(
-        [int(i) for i in config.get(CONFIG_BLOCK, 'END_NOTIFICATION').split(', ')]
-    )
-    
-    def __init__(self) -> None:
-        self.cache_dir = Path('data')
+    def __init__(self, settings: Config) -> None:
+        # Папка для кэша JSON-календарей — рядом с exe или в корне проекта
+        self.cache_dir = settings.data_path
         self.cache_dir.mkdir(exist_ok=True)
+        self.working_period = (settings.end_lock, settings.start_lock)
+        self.start_notification = settings.start_notification_offsets
+        self.end_notification = settings.end_notification_offsets
         self.holidays, self.short_days, self.working_holidays = self._download_calendars()
-        
+
     def _download_calendars(self):
         result = []
         for calendar, url in zip(('holidays', 'short_days', 'working_holidays'), self.CALENDAR_URLS):
             result.append(self._load_calendar(calendar, url))
-        
         return result
-        
+
     def _load_calendar(self, calendar: str, url: str):
-        file_path = Path('data') / f'{calendar}.json'
+        file_path = self.cache_dir / f'{calendar}.json'
         if not file_path.exists():
             response = requests.get(url=url)
             response.raise_for_status()
-            
             data = response.json()
-            
             with open(file_path, 'w', encoding='utf-8') as f:
                 json.dump(data, f, ensure_ascii=True)
         else:
@@ -87,12 +67,12 @@ class RussianCalendar:
         result = []
         for date, reminder_days in zip(
             (msg.start_date, msg.end_date), 
-            (self.START_NOTIFICATION, self.END_NOTIFICATION)
+            (self.start_notification, self.end_notification)
         ):
             for reminder_day in reminder_days:
                 reminder_date = date + timedelta(reminder_day)
                 remidner_date_source = date + timedelta(reminder_day)
-                while reminder_date.day not in range(*self.WORKING_PERIOD)\
+                while reminder_date.day not in range(*self.working_period)\
                         or not self.is_working_day(reminder_date):
                     reminder_date -= timedelta(days=1)
                 result.append(reminder_date)
