@@ -2,7 +2,7 @@ import re
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 from datetime import datetime
 import logging
 
@@ -35,7 +35,7 @@ class TripDirectoryManager:
     (он присутствует в имени каталога). Это защищает от повторного
     создания каталога для той же командировки.
 
-    - Создаёт каталоги ТОЛЬКО для командировок текущего года.
+    - Создаёт каталоги для командировок текущего и следующего года (в корне base_path).
     - Все "наши" каталоги предыдущих лет при старте перемещаются в "{год}/".
     - Посторонние папки (01_2026, 2020, "просто билеты", ...) игнорируются.
     """
@@ -58,57 +58,53 @@ class TripDirectoryManager:
         self._archive_previous_years()
 
     def run(self, messages: List[CommandTrip]) -> None:
-        # 1. Собираем уже существующие каталоги текущего года
-        existing = self._scan_existing_current_year()
-
-        # 2. Сортируем входящие по дате получения (стабильный порядок)
+        # 1. Сортируем входящие по дате получения (стабильный порядок)
         sorted_messages = sorted(
             messages, key=lambda m: m.email_data.received_date
         )
 
-        # 3. Присваиваем номера только тем NEW, для которых каталога ещё нет
-        next_number = (max((info.number for info in existing), default=0)) + 1
-
-        # order_key → существующий каталог
-        existing_by_order: Dict[str, _ExistingDirInfo] = {
-            info.order_key: info for info in existing
-        }
-
-        created_in_this_run: set = set()  # чтобы два одинаковых NEW в одном запуске не создали два каталога
+        # Существующие каталоги, следующий номер и карта приказов — отдельно по годам
+        existing_by_year: Dict[int, List[_ExistingDirInfo]] = {}
+        next_numbers: Dict[int, int] = {}
+        existing_by_order: Dict[Tuple[int, str], _ExistingDirInfo] = {}
 
         for message in sorted_messages:
             if message.letter_type != LetterType.NEW:
                 continue
-            if message.start_date.year != self.current_year:
+
+            year = message.start_date.year
+            if year < self.current_year or year > self.current_year + 1:
                 continue
+
+            if year not in existing_by_year:
+                existing = self._scan_existing_year(year)
+                existing_by_year[year] = existing
+                next_numbers[year] = (
+                    max((info.number for info in existing), default=0) + 1
+                )
+                for info in existing:
+                    existing_by_order[(year, info.order_key)] = info
 
             order_key = self._normalize_order_key(message.order_number)
+            order_id = (year, order_key)
 
-            # Уже существует на диске
-            if order_key in existing_by_order:
-                info = existing_by_order[order_key]
-                message.sequence_number = info.number
+            # Уже существует на диске или создан ранее в этом же запуске
+            if order_id in existing_by_order:
+                message.sequence_number = existing_by_order[order_id].number
                 continue
 
-            # Уже создан в этом же запуске (два письма по одному приказу)
-            if order_key in created_in_this_run:
-                # Подставляем тот же номер, но _create_directory не зовём
-                # (номер нужен, чтобы get_directory_path корректно работал)
-                message.sequence_number = next_number - 1
-                continue
-
-            # Новый приказ → новый номер
+            # Новый приказ → новый номер в рамках своего года
+            next_number = next_numbers[year]
             message.sequence_number = next_number
             self._create_directory(message)
-            existing_by_order[order_key] = _ExistingDirInfo(
+            existing_by_order[order_id] = _ExistingDirInfo(
                 path=self.base_path / self._build_directory_name(message),
                 number=next_number,
                 order_key=order_key,
                 start=message.start_date,
                 end=message.end_date,
             )
-            created_in_this_run.add(order_key)
-            next_number += 1
+            next_numbers[year] = next_number + 1
 
     def get_directory_path(self, trip: CommandTrip) -> Optional[Path]:
         name = self._build_directory_name(trip)
@@ -157,15 +153,15 @@ class TripDirectoryManager:
 
     # ---------- сканирование ----------
 
-    def _scan_existing_current_year(self) -> List[_ExistingDirInfo]:
+    def _scan_existing_year(self, year: int) -> List[_ExistingDirInfo]:
         """
-        Возвращает список каталогов текущего года (и в корне base_path,
-        и внутри base_path/{текущий_год}/).
+        Возвращает список каталогов указанного года (и в корне base_path,
+        и внутри base_path/{год}/).
         """
         result: List[_ExistingDirInfo] = []
         search_roots = [
             self.base_path,
-            self.base_path / str(self.current_year),
+            self.base_path / str(year),
         ]
 
         for root in search_roots:
@@ -185,7 +181,7 @@ class TripDirectoryManager:
                 except ValueError:
                     continue
 
-                if start_date.year != self.current_year:
+                if start_date.year != year:
                     continue
 
                 result.append(
