@@ -37,7 +37,7 @@ class VacationMailParser(BaseMailParser):
     def _extract_person_and_position(self, text: str) -> Tuple[Optional[str], str]:
         """Умный поиск ФИО и должности на основе эвристики."""
         cleaned = text.replace('Уважаемые коллеги!', '')
-        lines = [line.strip(' ,.') for line in cleaned.splitlines() if line.strip()]
+        lines = [line.strip(' ,') for line in cleaned.splitlines() if line.strip()]
         
         person = None
         position = "Не определена"
