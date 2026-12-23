@@ -1,164 +1,188 @@
-# tests/test_russian_calendar.py
-import unittest
 import json
+import tempfile
+import unittest
 from datetime import datetime
 from pathlib import Path
-from unittest.mock import Mock, patch, mock_open
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
 from src.utils.russian_calendar import RussianCalendar
 
+
 class TestRussianCalendar(unittest.TestCase):
-    
+
     def setUp(self):
-        """Настройка перед каждым тестом"""
-        # Создаем тестовые данные
-        self.test_holidays = {
-            "2024": [
-                {"month": 0, "day": 1, "name": "Новый год"},
-                {"month": 0, "day": 2, "name": "Новый год"},
-            ]
-        }
-        
-        self.test_short_days = {
-            "2024": [
-                {"month": 1, "day": 22, "name": "День защитника Отечества"},
-            ]
-        }
-        
-        self.test_working_holidays = {
-            "2024": [
-                {"month": 11, "day": 28, "name": "Новый год"},
-            ]
-        }
-    
-    @patch('src.russian_calendar.requests.get')
-    @patch('src.russian_calendar.Path')
-    def test_load_calendar_file_exists(self, mock_path, mock_get):
-        """Тестирование загрузки календаря когда файл существует"""
-        # Мокаем путь и открытие файла
-        mock_file = mock_open(read_data=json.dumps(self.test_holidays))
-        
-        calendar = RussianCalendar()
-        
-        # Проверяем что requests.get не вызывался
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmpdir = Path(self._tmp.name)
+        self.settings = SimpleNamespace(
+            data_path=self.tmpdir,
+            end_lock=5,
+            start_lock=25,
+            start_notification_offsets=[-3, -1],
+            end_notification_offsets=[-1],
+        )
+        self.holidays = {"2024": [{"month": 0, "day": 1}]}
+        self.short_days = {"2024": [{"month": 1, "day": 22}]}
+        self.working_holidays = {"2024": [{"month": 11, "day": 28}]}
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _calendar(self, holidays=None, short_days=None, working_holidays=None):
+        with patch.object(
+            RussianCalendar,
+            '_download_calendars',
+            return_value=(
+                self.holidays if holidays is None else holidays,
+                self.short_days if short_days is None else short_days,
+                self.working_holidays if working_holidays is None else working_holidays,
+            ),
+        ):
+            return RussianCalendar(settings=self.settings)
+
+    def _write_calendar_files(self):
+        for name in ('holidays', 'short_days', 'working_holidays'):
+            (self.tmpdir / f'{name}.json').write_text('{}', encoding='utf-8')
+
+    def test_load_calendar_file_exists_does_not_call_requests(self):
+        self._write_calendar_files()
+        with patch('src.utils.russian_calendar.requests.get') as mock_get:
+            calendar = RussianCalendar(settings=self.settings)
         mock_get.assert_not_called()
-    
-    @patch('src.russian_calendar.requests.get')
-    @patch('builtins.open', new_callable=mock_open)
-    @patch('src.russian_calendar.Path.exists')
-    def test_load_calendar_file_not_exists(self, mock_exists, mock_open_func, mock_get):
-        """Тестирование загрузки календаря когда файл не существует"""
-        # Файл не существует
-        mock_exists.return_value = False
-        
-        # Мокаем ответ от сервера
-        mock_response = Mock()
-        mock_response.raise_for_status.return_value = None
-        mock_response.json.return_value = self.test_holidays
-        mock_get.return_value = mock_response
-        
-        calendar = RussianCalendar()
-        
-        # Проверяем что requests.get был вызван
-        mock_get.assert_called()
-        
-        # Проверяем что файл был записан
-        mock_open_func.assert_called()
-    
+        self.assertEqual(calendar.holidays, {})
+        self.assertEqual(calendar.short_days, {})
+        self.assertEqual(calendar.working_holidays, {})
+
+    def test_load_calendar_file_not_exists_downloads_and_saves(self):
+        response = Mock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = {"2024": []}
+        with patch('src.utils.russian_calendar.requests.get', return_value=response) as mock_get:
+            RussianCalendar(settings=self.settings)
+        self.assertEqual(mock_get.call_count, 3)
+        for name in ('holidays.json', 'short_days.json', 'working_holidays.json'):
+            self.assertTrue((self.tmpdir / name).exists())
+            self.assertEqual(
+                json.loads((self.tmpdir / name).read_text(encoding='utf-8')),
+                {"2024": []},
+            )
+
+    def test_load_calendar_http_error_propagates(self):
+        response = Mock()
+        response.raise_for_status.side_effect = RuntimeError('http error')
+        with patch('src.utils.russian_calendar.requests.get', return_value=response):
+            with self.assertRaises(RuntimeError):
+                RussianCalendar(settings=self.settings)
+
     def test_date_eq_line(self):
-        """Тестирование сравнения даты с записью календаря"""
-        calendar = RussianCalendar()
-        
-        test_date = datetime(2024, 1, 1)  # 1 января 2024
-        test_line = {"month": 0, "day": 1, "name": "Новый год"}  # Месяц 0 = январь
-        
-        self.assertTrue(calendar._date_eq_line(test_date, test_line))
-        
-        # Неправильная дата
-        test_date2 = datetime(2024, 2, 1)
-        self.assertFalse(calendar._date_eq_line(test_date2, test_line))
-    
-    @patch('src.russian_calendar.RussianCalendar._download_calendars')
-    def test_is_working_day_holiday(self, mock_download):
-        """Тестирование проверки выходного дня"""
-        # Настраиваем мок с тестовыми данными
-        calendar = RussianCalendar()
-        calendar.holidays = self.test_holidays
-        calendar.short_days = self.test_short_days
-        calendar.working_holidays = self.test_working_holidays
-        
-        # 1 января - выходной
-        holiday_date = datetime(2024, 1, 1)
-        self.assertFalse(calendar.is_working_day(holiday_date))
-        
-        # 3 января - рабочий день (не в списке праздников)
-        work_date = datetime(2024, 1, 3)
-        self.assertTrue(calendar.is_working_day(work_date))
-    
-    @patch('src.russian_calendar.RussianCalendar._download_calendars')
-    def test_is_working_day_weekend(self, mock_download):
-        """Тестирование проверки выходных (суббота/воскресенье)"""
-        calendar = RussianCalendar()
-        calendar.holidays = {"2024": []}
-        calendar.short_days = {"2024": []}
-        calendar.working_holidays = {"2024": []}
-        
-        # Суббота
-        saturday = datetime(2024, 1, 6)  # 6 января 2024 - суббота
-        self.assertFalse(calendar.is_working_day(saturday))
-        
-        # Воскресенье
-        sunday = datetime(2024, 1, 7)  # 7 января 2024 - воскресенье
-        self.assertFalse(calendar.is_working_day(sunday))
-        
-        # Понедельник
-        monday = datetime(2024, 1, 8)  # 8 января 2024 - понедельник
-        self.assertTrue(calendar.is_working_day(monday))
-    
-    @patch('src.russian_calendar.RussianCalendar._download_calendars')
-    def test_is_working_day_short_day(self, mock_download):
-        """Тестирование проверки сокращенного дня"""
-        calendar = RussianCalendar()
-        calendar.holidays = {"2024": []}
-        calendar.short_days = self.test_short_days
-        calendar.working_holidays = {"2024": []}
-        
-        # 23 февраля - сокращенный день
-        short_day = datetime(2024, 2, 23)
-        self.assertTrue(calendar.is_working_day(short_day))
-    
-    @patch('src.russian_calendar.RussianCalendar._download_calendars')
-    def test_is_working_day_working_holiday(self, mock_download):
-        """Тестирование проверки рабочего праздничного дня"""
-        calendar = RussianCalendar()
-        calendar.holidays = {"2024": []}
-        calendar.short_days = {"2024": []}
-        calendar.working_holidays = self.test_working_holidays
-        
-        # 29 декабря - рабочий праздничный день
-        working_holiday = datetime(2024, 12, 29)
-        self.assertTrue(calendar.is_working_day(working_holiday))
-    
-    @patch('src.russian_calendar.RussianCalendar._download_calendars')
-    def test_dates_for_remind(self, mock_download):
-        """Тестирование расчета дат для напоминаний"""
-        calendar = RussianCalendar()
-        
-        # Мокаем is_working_day для тестов
-        calendar.is_working_day = Mock(return_value=True)
-        
-        # Создаем мок командировки
-        mock_trip = Mock()
-        mock_trip.start_date = datetime(2024, 1, 10)  # Среда
-        mock_trip.end_date = datetime(2024, 1, 15)    # Понедельник
-        
-        # START_NOTIFICATION = [-7, -3, -1]
-        # END_NOTIFICATION = [-1]
-        # Предполагаем конфигурацию по умолчанию
-        
-        result = calendar.dates_for_remind(mock_trip)
-        
-        # Проверяем что метод был вызван для расчетных дат
-        self.assertTrue(calendar.is_working_day.called)
+        calendar = self._calendar()
+        self.assertTrue(calendar._date_eq_line(datetime(2024, 1, 1), {"month": 0, "day": 1}))
+        self.assertFalse(calendar._date_eq_line(datetime(2024, 2, 1), {"month": 0, "day": 1}))
+
+    def test_is_working_day_holiday(self):
+        calendar = self._calendar()
+        self.assertFalse(calendar.is_working_day(datetime(2024, 1, 1)))
+        self.assertTrue(calendar.is_working_day(datetime(2024, 1, 3)))
+
+    def test_is_working_day_weekend(self):
+        # Непустой список праздников нужен, чтобы вообще проверялись выходные
+        calendar = self._calendar(
+            holidays={"2024": [{"month": 0, "day": 1}]},
+            short_days={"2024": []},
+            working_holidays={"2024": []},
+        )
+        self.assertFalse(calendar.is_working_day(datetime(2024, 1, 6)))
+        self.assertFalse(calendar.is_working_day(datetime(2024, 1, 7)))
+        self.assertTrue(calendar.is_working_day(datetime(2024, 1, 8)))
+
+    def test_is_working_day_short_day(self):
+        calendar = self._calendar(
+            holidays={"2024": [{"month": 0, "day": 1}]},
+            short_days={"2024": [{"month": 1, "day": 22}]},
+            working_holidays={"2024": []},
+        )
+        self.assertTrue(calendar.is_working_day(datetime(2024, 2, 22)))
+
+    def test_is_working_day_working_holiday(self):
+        calendar = self._calendar(
+            holidays={"2024": [{"month": 0, "day": 1}]},
+            short_days={"2024": []},
+            working_holidays={"2024": [{"month": 11, "day": 29}]},
+        )
+        self.assertTrue(calendar.is_working_day(datetime(2024, 12, 29)))
+
+    def test_unknown_year_checks_weekend(self):
+        calendar = self._calendar(holidays={}, short_days={}, working_holidays={})
+        self.assertFalse(calendar.is_working_day(datetime(2030, 1, 5)))  # суббота
+        self.assertFalse(calendar.is_working_day(datetime(2030, 1, 6)))  # воскресенье
+        self.assertTrue(calendar.is_working_day(datetime(2030, 1, 7)))   # понедельник
+
+    def test_missing_year_keys_in_short_and_working_holidays_do_not_fail(self):
+        calendar = self._calendar(
+            holidays={"2024": []},
+            short_days={},
+            working_holidays={},
+        )
+        self.assertEqual(calendar.is_working_day(datetime(2024, 1, 8)), True)
+
+    def test_unknown_year_working_holiday_is_working(self):
+        calendar = self._calendar(
+            holidays={},
+            short_days={},
+            working_holidays={"2030": [{"month": 0, "day": 5}]},
+        )
+        self.assertTrue(calendar.is_working_day(datetime(2030, 1, 5)))
+
+    def test_dates_for_remind(self):
+        calendar = self._calendar(
+            holidays={"2024": [{"month": 0, "day": 1}]},
+            short_days={"2024": []},
+            working_holidays={"2024": []},
+        )
+        trip = SimpleNamespace(
+            start_date=datetime(2024, 1, 10),
+            end_date=datetime(2024, 1, 15),
+        )
+        result = calendar.dates_for_remind(trip)
+        # -3 дня: 07.01 (вс) -> 06.01 (сб) -> 05.01 (пт), плюс исходная дата
+        # -1 день: 09.01 (вт)
+        # окончание -1: 14.01 (вс) -> 13.01 (сб) -> 12.01 (пт), плюс исходная дата
+        self.assertEqual(
+            result,
+            [
+                datetime(2024, 1, 5),
+                datetime(2024, 1, 7),
+                datetime(2024, 1, 9),
+                datetime(2024, 1, 12),
+                datetime(2024, 1, 14),
+            ],
+        )
+
+    def test_dates_for_remind_shifts_into_working_period(self):
+        calendar = self._calendar(
+            holidays={"2024": [{"month": 0, "day": 1}]},
+            short_days={"2024": []},
+            working_holidays={"2024": []},
+        )
+        trip = SimpleNamespace(
+            start_date=datetime(2024, 1, 31),
+            end_date=datetime(2024, 2, 1),
+        )
+        result = calendar.dates_for_remind(trip)
+        # даты, выходящие за рабочий период 5..24, сдвигаются на 24-е,
+        # исходные даты также добавляются в результат
+        self.assertEqual(
+            result,
+            [
+                datetime(2024, 1, 24),
+                datetime(2024, 1, 28),
+                datetime(2024, 1, 24),
+                datetime(2024, 1, 30),
+                datetime(2024, 1, 24),
+                datetime(2024, 1, 31),
+            ],
+        )
+
 
 if __name__ == '__main__':
     unittest.main()
