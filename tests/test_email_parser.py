@@ -67,6 +67,16 @@ class TestEmailParser(unittest.TestCase):
         self.assertEqual(results[0].letter_type, LetterType.NEW)
         self.assertEqual(results[1].letter_type, LetterType.UPDATE)
         self.assertEqual(results[1].email_data.message_id, "test2")
+        self.assertIn("broken", self.parser.failures)
+        self.assertIn("ValueError", self.parser.failures["broken"])
+        self.assertNotIn("test1", self.parser.failures)
+        self.assertNotIn("test2", self.parser.failures)
+
+    def test_run_resets_failures_between_runs(self):
+        self.parser.run([self._email("Некорректное тело письма", "broken")])
+        self.assertIn("broken", self.parser.failures)
+        self.parser.run([self._email(self.new_command_email_body, "ok")])
+        self.assertEqual(self.parser.failures, {})
 
     def test_parse_invalid_email_raises(self):
         with self.assertRaises(ValueError):

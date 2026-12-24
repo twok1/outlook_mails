@@ -18,13 +18,19 @@ class TripEmailParser(BaseMailParser):
     
     def run(self, messages: List[EmailData]) -> List[CommandTrip]:
         parsed_messages = []
+        self.failures = {}
         for message in messages:
             try:
                 trip = self.parse(message)
                 if trip:
                     parsed_messages.append(trip)
             except Exception as e:
-                logger.error(f'Ошибка при парсинге письма {message.message_id}', exc_info=True)
+                reason = f'{type(e).__name__}: {e}'
+                self.failures[message.message_id] = reason
+                logger.error(
+                    f'Ошибка при парсинге письма {message.message_id}: {reason}',
+                    exc_info=True,
+                )
                 continue
         return parsed_messages
         

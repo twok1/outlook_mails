@@ -162,6 +162,9 @@ class TestAbsenceMailParser(unittest.TestCase):
                 self._email('c', 'none'),
             ])
         self.assertEqual(result, [valid])
+        self.assertIn('bad', self.parser.failures)
+        self.assertIn('ValueError', self.parser.failures['bad'])
+        self.assertNotIn('ok', self.parser.failures)
 
 
 if __name__ == '__main__':

@@ -19,13 +19,19 @@ class VacationMailParser(BaseMailParser):
 
     def run(self, messages: List[EmailData]) -> List[VacationData]:
         parsed_data = []
+        self.failures = {}
         for msg in messages:
             try:
                 result = self._parse_single(msg)
                 if result:
                     parsed_data.append(result)
             except Exception as e:
-                logger.error(f'Ошибка при парсинге отпуска {msg.message_id}', exc_info=True)
+                reason = f'{type(e).__name__}: {e}'
+                self.failures[msg.message_id] = reason
+                logger.error(
+                    f'Ошибка при парсинге отпуска {msg.message_id}: {reason}',
+                    exc_info=True,
+                )
                 continue
         return parsed_data
 

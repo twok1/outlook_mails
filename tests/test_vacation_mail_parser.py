@@ -113,6 +113,10 @@ class TestVacationMailParser(unittest.TestCase):
             ])
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0].email_id, 'ok')
+        self.assertIn('bad', self.parser.failures)
+        self.assertIn('ValueError', self.parser.failures['bad'])
+        self.assertNotIn('ok', self.parser.failures)
+        self.assertNotIn('none', self.parser.failures)
 
 
 if __name__ == '__main__':

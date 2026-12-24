@@ -25,6 +25,24 @@ class TestInterfaces(unittest.TestCase):
         result = processor.process([1, 2])
         self.assertIsNone(result)
         self.assertEqual(processor.processed, [1, 2])
+        self.assertEqual(Parser().name, 'Parser')
+        self.assertEqual(processor.name, 'Processor')
+
+    def test_real_handlers_have_unique_class_names(self):
+        from src.parsers import TripEmailParser, VacationMailParser, AbsenceMailParser
+        from src.processors import CommandTripProcessor, VacationProcessor
+
+        classes = [
+            TripEmailParser,
+            VacationMailParser,
+            AbsenceMailParser,
+            CommandTripProcessor,
+            VacationProcessor,
+        ]
+        # name — свойство базового класса, ему не нужен __init__
+        names = [object.__new__(cls).name for cls in classes]
+        self.assertEqual(names, [cls.__name__ for cls in classes])
+        self.assertEqual(len(names), len(set(names)))
 
 
 if __name__ == '__main__':
