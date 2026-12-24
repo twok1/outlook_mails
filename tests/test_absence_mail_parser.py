@@ -41,6 +41,33 @@ class TestAbsenceMailParser(unittest.TestCase):
             ],
         )
 
+    def test_extract_dates_single_date(self):
+        text = 'Иванов Иван Иванович будет находиться в отпуске 21.12.2026.'
+        self.assertEqual(
+            self.parser._extract_dates(text),
+            [AbsencePeriod(start_date=datetime(2026, 12, 21), end_date=datetime(2026, 12, 21))],
+        )
+
+    def test_extract_dates_single_and_range_keep_text_order(self):
+        text = (
+            'Иванов Иван Иванович будет находиться в отпуске 21.12.2026. '
+            'Петров Пётр Петрович с 10.01.2024 по 15.01.2024.'
+        )
+        self.assertEqual(
+            self.parser._extract_dates(text),
+            [
+                AbsencePeriod(start_date=datetime(2026, 12, 21), end_date=datetime(2026, 12, 21)),
+                AbsencePeriod(start_date=datetime(2024, 1, 10), end_date=datetime(2024, 1, 15)),
+            ],
+        )
+
+    def test_extract_dates_single_invalid_skipped(self):
+        text = 'будет отсутствовать 31.02.2026 и 01.03.2026'
+        self.assertEqual(
+            self.parser._extract_dates(text),
+            [AbsencePeriod(start_date=datetime(2026, 3, 1), end_date=datetime(2026, 3, 1))],
+        )
+
     def test_extract_dates_skips_invalid(self):
         text = 'с 31.02.2024 по 01.03.2024 и с 10.01.2024 по 15.01.2024'
         periods = self.parser._extract_dates(text)
@@ -135,6 +162,20 @@ class TestAbsenceMailParser(unittest.TestCase):
             absence = self.parser._parse_single(self._email(body))
         self.assertEqual(absence.main_person, 'Иванов Иван Иванович')
         self.assertEqual(len(absence.substitutes), 1)
+
+    def test_parse_single_single_date_sets_equal_start_end(self):
+        body = (
+            'Иванов Иван Иванович\n'
+            'Инженер\n'
+            'будет находиться в отпуске\n'
+            '21.12.2026.'
+        )
+        with patch.object(self.parser, '_extract_persons', side_effect=self._fake_persons):
+            absence = self.parser._parse_single(self._email(body))
+        self.assertEqual(
+            absence.main_dates,
+            [AbsencePeriod(start_date=datetime(2026, 12, 21), end_date=datetime(2026, 12, 21))],
+        )
 
     def test_parse_single_no_person_returns_none(self):
         with patch.object(self.parser, '_extract_persons', return_value=[]):

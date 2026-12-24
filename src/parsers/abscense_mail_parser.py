@@ -19,8 +19,12 @@ class AbsenceMailParser(BaseMailParser):
         self.names_extractor = NamesExtractor(self.morph_vocab)
         
         self.date_pattern = re.compile(
-            r'с\s+(\d{2})\.(\d{2})(?:\.?(\d{4}))?\.?\s*(?:по|-)\s*(\d{2})\.(\d{2})\.(\d{4})', 
+            r'с\s+(\d{2})\.(\d{2})(?:\.?(\d{4}))?\.?\s*(?:по|-)\s*(\d{2})\.(\d{2})\.(\d{4})',
             re.IGNORECASE
+        )
+        # Одиночная дата (отпуск/отсутствие на один день)
+        self.single_date_pattern = re.compile(
+            r'(?<!\d)(\d{2})\.(\d{2})\.(\d{4})(?!\d)'
         )
 
     def run(self, messages: List[EmailData]) -> List[AbsenceData]:
@@ -58,18 +62,38 @@ class AbsenceMailParser(BaseMailParser):
         return persons
 
     def _extract_dates(self, text: str) -> List[AbsencePeriod]:
-        periods = []
+        found = []
+        range_spans = []
         for match in self.date_pattern.finditer(text):
+            range_spans.append(match.span())
             d1, m1, y1, d2, m2, y2 = match.groups()
             start_year = int(y1) if y1 else int(y2)
             try:
-                periods.append(AbsencePeriod(
-                    start_date=datetime(start_year, int(m1), int(d1)),
-                    end_date=datetime(int(y2), int(m2), int(d2))
+                found.append((
+                    match.start(),
+                    AbsencePeriod(
+                        start_date=datetime(start_year, int(m1), int(d1)),
+                        end_date=datetime(int(y2), int(m2), int(d2)),
+                    ),
                 ))
             except ValueError:
                 continue
-        return periods
+
+        for match in self.single_date_pattern.finditer(text):
+            if any(start <= match.start() < end for start, end in range_spans):
+                continue
+            d, m, y = match.groups()
+            try:
+                date = datetime(int(y), int(m), int(d))
+            except ValueError:
+                continue
+            found.append((
+                match.start(),
+                AbsencePeriod(start_date=date, end_date=date),
+            ))
+
+        found.sort(key=lambda item: item[0])
+        return [period for _, period in found]
 
     def _parse_single(self, msg: EmailData) -> Optional[AbsenceData]:
         # Удаляем приветствие с помощью регулярного выражения до начала любой обработки
