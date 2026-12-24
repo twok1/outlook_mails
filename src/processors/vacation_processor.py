@@ -15,17 +15,25 @@ class VacationProcessor(BaseMailProcessor):
         self.storage = vacation_storage
         self.calendar_manager = calendar_manager
         self.event_storage = event_storage
+        self.failures = {}
 
     def process(self, items: List[Any]) -> None:
+        self.failures = {}
         self.storage.save_vacations(vacations=items)
 
         for item in items:
+            email_id = getattr(item, 'email_id', None)
+
             # Пропускаем, если парсер вернул некорректные данные
             if not hasattr(item, 'main_dates') or not hasattr(item, 'main_person'):
+                if email_id:
+                    self.failures[email_id] = (
+                        'В результате парсинга нет обязательных полей '
+                        '(main_person/main_dates)'
+                    )
                 continue
 
             subject = f"Отсутствие {item.main_person}"
-            email_id = getattr(item, 'email_id', None)
 
             # Формируем тело сообщения с информацией о заместителях
             text_lines = []
@@ -47,11 +55,19 @@ class VacationProcessor(BaseMailProcessor):
 
             text = "\n".join(text_lines) if text_lines else "Заместители не указаны"
 
-            # Передаем задачи на создание событий в OutlookCalendarManager
-            for period in item.main_dates:
-                if not (hasattr(period, 'start_date') and hasattr(period, 'end_date')):
-                    continue
+            valid_periods = [
+                period for period in item.main_dates
+                if hasattr(period, 'start_date') and hasattr(period, 'end_date')
+            ]
+            if not valid_periods:
+                if email_id:
+                    self.failures[email_id] = (
+                        'Не найден период отсутствия для создания события календаря'
+                    )
+                continue
 
+            # Передаем задачи на создание событий в OutlookCalendarManager
+            for period in valid_periods:
                 if email_id:
                     existing_id = self.event_storage.get_event_id(
                         email_id,

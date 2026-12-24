@@ -123,7 +123,7 @@ class TestApplication(unittest.TestCase):
     @patch('src.application.ProcessedMessagesStorage')
     @patch('src.application.EmailReader')
     @patch('src.application.OutlookConnector')
-    def test_run_parser_returns_empty_marks_both_handlers_without_processor(
+    def test_run_parser_returns_empty_archives_and_marks_failed(
         self, mock_connector, mock_reader, mock_storage, mock_logging, mock_get_routes
     ):
         routes = self._make_routes()[:1]
@@ -131,21 +131,69 @@ class TestApplication(unittest.TestCase):
         app = Application()
         app.mail_reader = Mock()
         app.processed_storage = Mock()
+        app.error_archive = Mock()
+        app.logger = Mock()
         msg = self._msg("msg")
         app.mail_reader.run.return_value = [msg]
         app.processed_storage.filter_pending.return_value = [msg]
         routes[0].parser.run = Mock(return_value=[])
 
-        self.assertTrue(app.run())
+        self.assertFalse(app.run())
 
         routes[0].processor.process.assert_not_called()
-        self.assertEqual(
-            app.processed_storage.mark_ok.call_args_list,
-            [
-                call([msg], "ParserA"),
-                call([msg], "proc_a"),
-            ],
+        app.error_archive.save.assert_called_once_with(
+            "ParserA", msg, "Парсер не вернул результат (письмо не распознано)"
         )
+        app.processed_storage.mark_failed.assert_called_once_with(
+            [msg],
+            "ParserA",
+            "Парсер не вернул результат (письмо не распознано)",
+            terminal=True,
+        )
+        app.processed_storage.mark_ok.assert_not_called()
+
+    @patch('src.application.get_routes')
+    @patch('src.application.setup_logging')
+    @patch('src.application.ProcessedMessagesStorage')
+    @patch('src.application.EmailReader')
+    @patch('src.application.OutlookConnector')
+    def test_run_processor_reports_item_failures_archived_and_terminal(
+        self, mock_connector, mock_reader, mock_storage, mock_logging, mock_get_routes
+    ):
+        routes = self._make_routes()[:1]
+        mock_get_routes.return_value = routes
+        app = Application()
+        app.mail_reader = Mock()
+        app.processed_storage = Mock()
+        app.error_archive = Mock()
+        app.logger = Mock()
+        good = self._msg("good")
+        bad = self._msg("bad")
+        app.mail_reader.run.return_value = [good, bad]
+        app.processed_storage.filter_pending.return_value = [good, bad]
+        routes[0].parser.run = Mock(return_value=[
+            SimpleNamespace(email_id="good"),
+            SimpleNamespace(email_id="bad"),
+        ])
+        routes[0].processor.failures = {
+            "bad": "Не найден период отсутствия для создания события календаря"
+        }
+
+        self.assertFalse(app.run())
+
+        app.error_archive.save.assert_called_once_with(
+            "proc_a",
+            bad,
+            "Не найден период отсутствия для создания события календаря",
+        )
+        app.processed_storage.mark_failed.assert_called_once_with(
+            [bad],
+            "proc_a",
+            "Не найден период отсутствия для создания события календаря",
+            terminal=True,
+        )
+        self.assertIn(call([good, bad], "ParserA"), app.processed_storage.mark_ok.call_args_list)
+        self.assertIn(call([good], "proc_a"), app.processed_storage.mark_ok.call_args_list)
 
     @patch('src.application.get_routes')
     @patch('src.application.setup_logging')
@@ -248,7 +296,7 @@ class TestApplication(unittest.TestCase):
             "ParserA", bad, "ValueError: broken"
         )
         app.processed_storage.mark_failed.assert_called_once_with(
-            [bad], "ParserA", "ValueError: broken"
+            [bad], "ParserA", "ValueError: broken", terminal=True
         )
         routes[0].processor.process.assert_called_once_with(["parsed-good"])
         self.assertEqual(
@@ -279,9 +327,11 @@ class TestApplication(unittest.TestCase):
         self.assertFalse(app.run())
 
         self.assertEqual(app.error_archive.save.call_count, 2)
-        app.processed_storage.mark_failed.assert_called_once_with(
-            [msg1, msg2], "ParserA", "RuntimeError: parser crash"
-        )
+        self.assertEqual(app.processed_storage.mark_failed.call_count, 2)
+        for msg in (msg1, msg2):
+            app.processed_storage.mark_failed.assert_any_call(
+                [msg], "ParserA", "RuntimeError: parser crash", terminal=True
+            )
         app.processed_storage.mark_ok.assert_not_called()
         routes[0].processor.process.assert_not_called()
 

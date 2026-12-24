@@ -90,13 +90,16 @@ class ProcessedMessagesStorage:
         return datetime.now().isoformat(timespec='seconds')
 
     def _mark(self, messages: Sequence[EmailData], handler_name: str,
-              status: str, error: Optional[str] = None) -> None:
+              status: str, error: Optional[str] = None,
+              terminal: bool = False) -> None:
         history = self._read()
         for msg in messages:
             entry = history.setdefault(msg.message_id, {})
             item = {'status': status, 'updated_at': self._now()}
             if error:
                 item['error'] = error
+            if terminal:
+                item['terminal'] = True
             entry[handler_name] = item
         self._write(history)
 
@@ -104,8 +107,8 @@ class ProcessedMessagesStorage:
         self._mark(messages, handler_name, self.STATUS_OK)
 
     def mark_failed(self, messages: Sequence[EmailData], handler_name: str,
-                    error: str = '') -> None:
-        self._mark(messages, handler_name, self.STATUS_FAILED, error=error)
+                    error: str = '', terminal: bool = False) -> None:
+        self._mark(messages, handler_name, self.STATUS_FAILED, error=error, terminal=terminal)
 
     def mark_as_processed(self, messages: Sequence[EmailData], module_name: str) -> None:
         """Совместимый алиас для mark_ok."""
@@ -122,6 +125,15 @@ class ProcessedMessagesStorage:
 
     def get_message_status(self, message_id: str) -> Dict[str, dict]:
         return self._read().get(message_id, {})
+
+    def remove_message(self, message_id: str) -> bool:
+        """Удаляет все статусы письма, чтобы оно попало в обработку повторно."""
+        history = self._read()
+        if message_id not in history:
+            return False
+        del history[message_id]
+        self._write(history)
+        return True
 
     def filter_new(self, messages: Sequence[EmailData], module_name: str) -> List[EmailData]:
         """Возвращает письма, для которых обработчик module_name ещё не завершился успешно."""
@@ -150,17 +162,18 @@ class ProcessedMessagesStorage:
         result = []
         for msg in messages:
             statuses = history.get(msg.message_id, {})
-            pending = False
             terminal_skip = False
+            pending = False
             for handler_name in handler_names:
-                status = statuses.get(handler_name, {}).get('status')
-                if status == self.STATUS_OK:
-                    continue
-                if status == self.STATUS_FAILED and handler_name in terminal:
+                entry = statuses.get(handler_name, {})
+                status = entry.get('status')
+                if status == self.STATUS_FAILED and (
+                    handler_name in terminal or entry.get('terminal')
+                ):
                     terminal_skip = True
                     break
-                pending = True
-                break
+                if status != self.STATUS_OK:
+                    pending = True
             if pending and not terminal_skip:
                 result.append(msg)
         return result

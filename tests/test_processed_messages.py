@@ -172,6 +172,21 @@ class TestProcessedMessagesStorage(unittest.TestCase):
         self.assertIsNone(self.storage.get_handler_entry('missing', 'parser'))
         self.assertEqual(self.storage.get_message_status('missing'), {})
 
+    def test_terminal_failed_status_skips_handler_on_next_run(self):
+        msg = self._msg('1')
+        self.storage.mark_failed([msg], 'VacationProcessor', 'err', terminal=True)
+        self.assertEqual(
+            self.storage.filter_pending([msg], ['AbsenceMailParser', 'VacationProcessor']),
+            [],
+        )
+
+    def test_remove_message(self):
+        msg = self._msg('1')
+        self.storage.mark_ok([msg], 'parser')
+        self.assertTrue(self.storage.remove_message('1'))
+        self.assertFalse(self.storage.remove_message('1'))
+        self.assertEqual(self.storage.get_message_status('1'), {})
+
 
 if __name__ == '__main__':
     unittest.main()

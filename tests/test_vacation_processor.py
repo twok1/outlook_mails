@@ -47,6 +47,10 @@ class TestVacationProcessor(unittest.TestCase):
         self.storage.save_vacations.assert_called_once_with(vacations=[vacation])
         self.calendar_manager.create_all_day_event.assert_not_called()
         self.event_storage.get_event_id.assert_not_called()
+        self.assertIn(
+            'mail-1',
+            self.processor.failures,
+        )
 
     def test_process_absence_data_creates_events_with_period_substitutes(self):
         absence = AbsenceData(
@@ -151,6 +155,18 @@ class TestVacationProcessor(unittest.TestCase):
         self.processor.process([item_without_substitutes])
         call_kwargs = self.calendar_manager.create_all_day_event.call_args.kwargs
         self.assertEqual(call_kwargs['text'], 'Заместители не указаны')
+
+    def test_process_empty_dates_records_failure_without_calendar_event(self):
+        item = SimpleNamespace(
+            email_id='mail-empty',
+            main_person='Иванов Иван',
+            main_dates=[],
+            substitutes=[],
+        )
+        self.processor.process([item])
+        self.calendar_manager.create_all_day_event.assert_not_called()
+        self.assertIn('mail-empty', self.processor.failures)
+        self.assertIn('Не найден период', self.processor.failures['mail-empty'])
 
     def test_process_skips_items_without_required_attributes(self):
         bad_item = SimpleNamespace(foo='bar')
