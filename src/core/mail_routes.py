@@ -4,7 +4,8 @@ from typing import List
 
 from .interfaces import BaseMailProcessor, BaseMailParser
 from src.integrations.filesystem import (
-    TripDirectoryManager, 
+    CalendarEventStorage,
+    TripDirectoryManager,
     VacationStorage,
 )
 from src.integrations.outlook import ReminderManager, OutlookConnector, OutlookCalendarManager
@@ -56,7 +57,8 @@ def get_routes(outlook_connector: OutlookConnector, settings: Config) -> List[Ma
             parser=AbsenceMailParser(),
             processor=VacationProcessor(
                 vacation_storage=VacationStorage(settings=settings),
-                calendar_manager=OutlookCalendarManager(outlook=outlook_connector)
+                calendar_manager=OutlookCalendarManager(outlook=outlook_connector),
+                event_storage=CalendarEventStorage(settings=settings),
             ),
         )
     ]

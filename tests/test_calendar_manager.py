@@ -63,17 +63,16 @@ class TestOutlookCalendarManager(unittest.TestCase):
     @patch('src.integrations.outlook.calendar_manager.EWSDateTime')
     @patch('src.integrations.outlook.calendar_manager.Body')
     @patch('src.integrations.outlook.calendar_manager.CalendarItem')
-    def test_create_all_day_event_returns_empty_string_on_error(
+    def test_create_all_day_event_raises_on_error(
         self, mock_item_cls, mock_body, mock_ews_dt
     ):
         mock_ews_dt.from_datetime.side_effect = lambda dt: dt
         mock_item_cls.side_effect = RuntimeError('exchange error')
 
-        result = self.manager.create_all_day_event(
-            's', 't', datetime(2024, 1, 10), datetime(2024, 1, 15)
-        )
-
-        self.assertEqual(result, '')
+        with self.assertRaises(RuntimeError):
+            self.manager.create_all_day_event(
+                's', 't', datetime(2024, 1, 10), datetime(2024, 1, 15)
+            )
 
 
 if __name__ == '__main__':

@@ -1,7 +1,7 @@
 import unittest
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from src.integrations.outlook.reminder_manager_outlook import ReminderManager
 from src.models import Reminder
@@ -59,7 +59,12 @@ class TestReminderManager(unittest.TestCase):
             event.save.assert_called_once_with(send_meeting_invitations='SendToNone')
         self.assertEqual(reminders[0].reminder_id, 'id-1')
         self.assertEqual(reminders[1].reminder_id, 'id-2')
-        self.storage.add_reminders.assert_called_once_with(reminders)
+        self.assertEqual(
+            self.storage.add_reminder.call_args_list,
+            [call(reminders[0]), call(reminders[1])],
+        )
+        self.storage.add_reminders.assert_not_called()
+        self.storage.add_reminder.assert_has_calls([call(reminders[0]), call(reminders[1])])
 
     @patch('src.integrations.outlook.reminder_manager_outlook.EWSDateTime')
     @patch('src.integrations.outlook.reminder_manager_outlook.Body')
@@ -74,11 +79,12 @@ class TestReminderManager(unittest.TestCase):
             self._reminder(subject='good', date=datetime(2024, 1, 10)),
         ]
 
-        self.manager._make_reminds(reminders)
+        with self.assertRaises(RuntimeError):
+            self.manager._make_reminds(reminders)
 
         self.assertIsNone(reminders[0].reminder_id)
         self.assertEqual(reminders[1].reminder_id, 'id-good')
-        self.storage.add_reminders.assert_called_once_with([reminders[1]])
+        self.storage.add_reminder.assert_called_once_with(reminders[1])
 
     @patch('src.integrations.outlook.reminder_manager_outlook.EWSDateTime')
     @patch('src.integrations.outlook.reminder_manager_outlook.Body')
@@ -88,7 +94,7 @@ class TestReminderManager(unittest.TestCase):
     ):
         self.manager._make_reminds([])
         mock_item_cls.assert_not_called()
-        self.storage.add_reminders.assert_not_called()
+        self.storage.add_reminder.assert_not_called()
 
     def test_remove_reminds_deletes_from_calendar_and_storage(self):
         item = Mock()
@@ -113,7 +119,8 @@ class TestReminderManager(unittest.TestCase):
         reminder = self._reminder()
         reminder.reminder_id = 'missing-id'
 
-        self.manager._remove_reminds([reminder])
+        with self.assertRaises(RuntimeError):
+            self.manager._remove_reminds([reminder])
 
         self.storage.remove_reminder.assert_called_once_with(reminder)
 
@@ -142,9 +149,22 @@ class TestReminderManager(unittest.TestCase):
         self.manager._make_reminds.assert_not_called()
         self.manager._remove_reminds.assert_not_called()
 
-    def test_run_catches_storage_error(self):
+    def test_run_propagates_storage_error(self):
         self.storage.get_reminders_to_add.side_effect = RuntimeError('storage error')
-        self.manager.run([self._reminder()])
+        with self.assertRaises(RuntimeError):
+            self.manager.run([self._reminder()])
+
+    def test_make_reminds_propagates_storage_error(self):
+        with patch('src.integrations.outlook.reminder_manager_outlook.EWSDateTime') as mock_ews_dt, \
+             patch('src.integrations.outlook.reminder_manager_outlook.Body'), \
+             patch('src.integrations.outlook.reminder_manager_outlook.CalendarItem') as mock_item_cls:
+            mock_ews_dt.from_datetime.side_effect = lambda dt: dt
+            event = Mock()
+            event.id = 'id-1'
+            mock_item_cls.return_value = event
+            self.storage.add_reminder.side_effect = OSError('disk error')
+            with self.assertRaises(RuntimeError):
+                self.manager._make_reminds([self._reminder()])
 
 
 if __name__ == '__main__':

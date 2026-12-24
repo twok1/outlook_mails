@@ -42,6 +42,6 @@ class OutlookCalendarManager:
             logger.info(f"Создано событие: '{subject}' ({start_date.strftime('%d.%m.%Y')} - {end_date.strftime('%d.%m.%Y')})")
             return str(event.id)
             
-        except Exception as e:
+        except Exception:
             logger.error(f"Ошибка создания события в календаре: {subject}", exc_info=True)
-            return ""
+            raise

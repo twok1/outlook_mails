@@ -31,12 +31,11 @@ class ReminderManager:
     def _make_reminds(self, reminds: List[Reminder]) -> None:
         """
         Создает напоминания в календаре.
+        Каждое созданное напоминание сразу сохраняется в хранилище.
         """
-        # Получаем временную зону аккаунта Exchange
         tz = self.account.default_timezone
-        
-        created_reminders = []
-        
+        errors = []
+
         for remind in reminds:
             try:
                 # Для событий на весь день
@@ -44,10 +43,10 @@ class ReminderManager:
                     start_time = remind.reminder_date.replace(tzinfo=tz)
                 else:
                     start_time = remind.reminder_date
-                
+
                 # Для AllDayEvent используем EWSDateTime.from_datetime с timezone
                 start_ews = EWSDateTime.from_datetime(start_time)
-                
+
                 # Создаем событие на весь день
                 event = CalendarItem(
                     account=self.account,
@@ -61,31 +60,27 @@ class ReminderManager:
                     reminder_due_by=start_ews,
                     reminder_is_set=True,
                 )
-                
+
                 event.save(send_meeting_invitations='SendToNone')
-                
-                # Сохраняем ID
+
+                # Сохраняем ID сразу после создания события
                 remind.reminder_id = str(event.id)
-                created_reminders.append(remind)
-                
+                self.storage.add_reminder(remind)
                 logger.info(f"Создано: {remind.subject} на {remind.reminder_date.strftime('%d.%m.%Y')}")
-                
+
             except Exception as e:
                 logger.error(f"Ошибка создания напоминания", exc_info=True)
-                import traceback
-                traceback.print_exc()
+                errors.append(e)
                 continue
-        
-        # Сохраняем созданные напоминания в хранилище
-        if created_reminders:
-            added_count = self.storage.add_reminders(created_reminders)
-            logger.info(f"Сохранено в хранилище: {added_count} напоминаний")
-    
+
+        if errors:
+            raise RuntimeError(f'Не удалось создать напоминаний: {len(errors)}')
+
     def _remove_reminds(self, remove_reminders: List[Reminder]) -> None:
         """
         Удаляет указанные напоминания из календаря.
         """
-        # Удаляем из календаря (если есть ID)
+        errors = []
         for reminder in remove_reminders:
             try:
                 if hasattr(reminder, 'reminder_id') and reminder.reminder_id:
@@ -97,37 +92,32 @@ class ReminderManager:
                             logger.info(f"Удалено из календаря: {reminder.subject}")
                     except Exception as e:
                         logger.error(f"Не удалось найти событие для удаления", exc_info=True)
-                
+                        errors.append(e)
+
                 # Удаляем из хранилища
                 self.storage.remove_reminder(reminder)
-                
+
             except Exception as e:
                 logger.error(f"Ошибка удаления напоминания", exc_info=True)
+                errors.append(e)
+
+        if errors:
+            raise RuntimeError(f'Не удалось удалить напоминаний: {len(errors)}')
     
     def run(self, reminders: List[Reminder]) -> None:
         """
         Основной метод синхронизации.
         """
-        
-        try:
-            # Получаем список напоминаний для создания
-            to_add = self.storage.get_reminders_to_add(reminders)
-            
-            # Получаем список напоминаний для удаления
-            to_remove = self.storage.get_reminders_to_remove(reminders)
-                        
-            # Создаем новые напоминания
-            if to_add:
-                self._make_reminds(to_add)
-            
-            # Удаляем старые напоминания
-            if to_remove:
-                self._remove_reminds(to_remove)
-            
-            logger.info(f"   Добавлено напоминаний: {len(to_add)}")
-            logger.info(f"   Удалено напоминаний: {len(to_remove)}")
-            
-        except Exception as e:
-            logger.error("Ошибка синхронизации", exc_info=True)
-            import traceback
-            traceback.print_exc()
+        to_add = self.storage.get_reminders_to_add(reminders)
+        to_remove = self.storage.get_reminders_to_remove(reminders)
+
+        # Создаем новые напоминания
+        if to_add:
+            self._make_reminds(to_add)
+
+        # Удаляем старые напоминания
+        if to_remove:
+            self._remove_reminds(to_remove)
+
+        logger.info(f"   Добавлено напоминаний: {len(to_add)}")
+        logger.info(f"   Удалено напоминаний: {len(to_remove)}")

@@ -52,5 +52,6 @@ class VacationStorage:
                     json.dump(data, f, ensure_ascii=False, indent=4)
                 logger.info(f"Успешно сохранено {len(new_vacations)} новых записей об отпусках.")
                 
-        except Exception as e:
+        except Exception:
             logger.error("Ошибка при сохранении информации об отпусках", exc_info=True)
+            raise

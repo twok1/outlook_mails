@@ -148,8 +148,9 @@ class TripDirectoryManager:
 
             try:
                 shutil.move(str(item), str(target_path))
-            except OSError as e:
+            except OSError:
                 logger.error(f'Ошибка архивации {item}', exc_info=True)
+                raise
 
     # ---------- сканирование ----------
 
@@ -229,6 +230,6 @@ class TripDirectoryManager:
 
             logger.info(f'Создан каталог: {trip_dir}, {subdir}')
             return trip_dir
-        except OSError as e:
+        except OSError:
             logger.error(f'Ошибка создания каталога', exc_info=True)
-            return None
+            raise

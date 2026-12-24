@@ -69,9 +69,10 @@ class TestVacationStorage(unittest.TestCase):
         data = json.loads(self.file.read_text(encoding='utf-8'))
         self.assertEqual(len(data['vacations']), 1)
 
-    def test_corrupted_json_does_not_raise(self):
+    def test_corrupted_json_raises(self):
         self.file.write_text('broken', encoding='utf-8')
-        self.storage.save_vacations([self._vacation()])
+        with self.assertRaises(Exception):
+            self.storage.save_vacations([self._vacation()])
         self.assertEqual(self.file.read_text(encoding='utf-8'), 'broken')
 
 

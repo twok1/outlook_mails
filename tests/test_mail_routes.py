@@ -24,6 +24,7 @@ class TestMailRoutes(unittest.TestCase):
         reminder_manager = Mock(name='reminder_manager')
         vacation_storage = Mock(name='vacation_storage')
         calendar_manager = Mock(name='calendar_manager')
+        event_storage = Mock(name='event_storage')
 
         with (
             patch('src.core.mail_routes.TripEmailParser', return_value=trip_parser),
@@ -35,6 +36,7 @@ class TestMailRoutes(unittest.TestCase):
             patch('src.core.mail_routes.ReminderManager', return_value=reminder_manager) as mock_reminder_manager,
             patch('src.core.mail_routes.VacationStorage', return_value=vacation_storage) as mock_vacation_storage,
             patch('src.core.mail_routes.OutlookCalendarManager', return_value=calendar_manager) as mock_calendar_manager,
+            patch('src.core.mail_routes.CalendarEventStorage', return_value=event_storage) as mock_event_storage,
         ):
             routes = get_routes(outlook_connector=connector, settings=settings)
 
@@ -51,6 +53,7 @@ class TestMailRoutes(unittest.TestCase):
             reminder_manager=reminder_manager,
             vacation_storage=vacation_storage,
             calendar_manager=calendar_manager,
+            event_storage=event_storage,
             mock_trip_processor=mock_trip_processor,
             mock_vacation_processor=mock_vacation_processor,
             mock_dir_manager=mock_dir_manager,
@@ -58,6 +61,7 @@ class TestMailRoutes(unittest.TestCase):
             mock_reminder_manager=mock_reminder_manager,
             mock_vacation_storage=mock_vacation_storage,
             mock_calendar_manager=mock_calendar_manager,
+            mock_event_storage=mock_event_storage,
         )
 
     def test_returns_two_routes(self):
@@ -88,9 +92,11 @@ class TestMailRoutes(unittest.TestCase):
         self.assertIs(route.processor, ctx.vacation_processor)
         ctx.mock_vacation_storage.assert_called_once_with(settings=ctx.settings)
         ctx.mock_calendar_manager.assert_called_once_with(outlook=ctx.connector)
+        ctx.mock_event_storage.assert_called_once_with(settings=ctx.settings)
         ctx.mock_vacation_processor.assert_called_once_with(
             vacation_storage=ctx.vacation_storage,
             calendar_manager=ctx.calendar_manager,
+            event_storage=ctx.event_storage,
         )
 
     def test_queries_are_exchangelib_q_objects(self):
