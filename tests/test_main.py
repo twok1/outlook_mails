@@ -49,6 +49,16 @@ class TestMain(unittest.TestCase):
         mock_app_cls.return_value.run.side_effect = RuntimeError('boom')
         self.assertEqual(main_module.main(), 1)
 
+    @patch.object(main_module, '_setup_early_logging')
+    @patch('src.preflight.load_mail_server', return_value='195.146.84.67')
+    @patch('src.preflight.check_server_available', return_value=True)
+    @patch('src.application.Application')
+    def test_partial_application_failure_returns_1(
+        self, mock_app_cls, mock_check, mock_load, mock_logging
+    ):
+        mock_app_cls.return_value.run.return_value = False
+        self.assertEqual(main_module.main(), 1)
+
     @patch('src.main.logging.basicConfig')
     @patch('src.main.logging.FileHandler')
     def test_setup_early_logging_creates_log_dir_and_configures_handlers(

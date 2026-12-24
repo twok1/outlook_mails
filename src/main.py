@@ -49,9 +49,13 @@ def main() -> int:
 
     try:
         app = Application()
-        app.run()
+        success = app.run()
     except Exception:
         logger.error('Ошибка выполнения приложения', exc_info=True)
+        return 1
+
+    if not success:
+        logger.error('Работа завершена с ошибками.')
         return 1
 
     logger.info('Работа завершена.')
